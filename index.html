@@ -1,0 +1,1403 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>車輛交互系統介面 x FPV 控制中心</title>
+  
+  <!-- 引入 Tailwind CSS CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  
+  <!-- 引入 Lucide Icons CDN -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+
+  <!-- HTML 1 自定義動畫樣式 -->
+  <style>
+    @keyframes fadeIn {
+      from { opacity: 0; }
+      to { opacity: 1; }
+    }
+    @keyframes slideInFromRight {
+      from { opacity: 0; transform: translateX(20px); }
+      to { opacity: 1; transform: translateX(0); }
+    }
+    @keyframes spin {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(360deg); }
+    }
+    @keyframes spin-reverse {
+      from { transform: rotate(0deg); }
+      to { transform: rotate(-360deg); }
+    }
+
+    /* 俯視角：路面動態流動效果 */
+    @keyframes roadScrollFwd {
+      from { stroke-dashoffset: 120; }
+      to { stroke-dashoffset: 0; }
+    }
+    @keyframes roadScrollBwd {
+      from { stroke-dashoffset: -120; }
+      to { stroke-dashoffset: 0; }
+    }
+    
+    .animate-fade-in { animation: fadeIn 0.5s ease-out forwards; }
+    .animate-slide-in { animation: slideInFromRight 0.5s ease-out forwards; }
+
+    /* 車輪轉向過渡效果 */
+    .steer-transition { transition: transform 0.3s cubic-bezier(0.25, 1, 0.5, 1); }
+    
+    /* 車門動畫過渡效果 */
+    .door-transition { transition: transform 0.5s ease-in-out; }
+    
+    /* 俯視角：路面流動 class */
+    .road-lines { 
+      stroke-dasharray: 60 60; 
+      opacity: 0;
+      transition: opacity 0.4s ease;
+    }
+    .road-moving-fwd .road-lines {
+      opacity: 0.6;
+      animation: roadScrollFwd 0.4s linear infinite;
+    }
+    .road-moving-bwd .road-lines {
+      opacity: 0.6;
+      animation: roadScrollBwd 0.6s linear infinite;
+    }
+  </style>
+
+  <!-- HTML 2 方向盤 FPV 專屬樣式 (已統一為主頁色系) -->
+  <style>
+    /* 頂部控制面板 */
+    .top-panel {
+        background-color: rgba(15, 23, 42, 0.8); /* bg-slate-900/80 */
+        border: 1px solid rgba(51, 65, 85, 0.5); /* border-slate-700/50 */
+        backdrop-filter: blur(12px);
+        padding: 15px;
+        border-radius: 10px;
+        margin-bottom: 20px;
+        width: 100%;
+        max-width: 1200px;
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        box-sizing: border-box;
+        box-shadow: 0 4px 6px rgba(0,0,0,0.3);
+    }
+    .btn-group button {
+        background-color: #1e293b; /* bg-slate-800 */
+        color: #f1f5f9; /* text-slate-100 */
+        border: 1px solid #475569; /* border-slate-600 */
+        padding: 10px 15px;
+        margin-right: 10px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 1rem;
+        font-weight: bold;
+        transition: 0.2s;
+    }
+    .btn-group button:hover {
+        background-color: #334155; /* bg-slate-700 */
+        color: #fff;
+        border-color: #64748b; /* border-slate-500 */
+    }
+    .btn-settings {
+        background-color: #1e293b !important;
+        border-color: #475569 !important;
+        color: #f1f5f9 !important;
+    }
+    .btn-settings:hover {
+        background-color: #334155 !important;
+        border-color: #22d3ee !important; /* 懸停時邊框為 cyan-400 */
+    }
+    .output-data {
+        font-size: 1.2rem;
+        color: #22d3ee; /* text-cyan-400 */
+        font-family: monospace;
+        background: rgba(2, 6, 23, 0.5); /* bg-slate-950/50 */
+        padding: 10px 20px;
+        border-radius: 5px;
+        border: 1px solid #334155; /* border-slate-700 */
+    }
+
+    /* FPV 攝影機與 HUD 疊加區塊 */
+    .fpv-container {
+        position: relative;
+        width: 100%;
+        max-width: 1200px;
+        aspect-ratio: 16 / 9;
+        background-color: #020617; /* bg-slate-950 */
+        border-radius: 12px;
+        overflow: hidden;
+        box-shadow: 0 8px 20px rgba(0,0,0,0.8);
+        margin-bottom: 20px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    #webcam-video {
+        position: absolute;
+        top: 0; left: 0;
+        width: 100%; height: 100%;
+        object-fit: cover;
+        z-index: 1;
+    }
+    .start-cam-btn {
+        position: absolute;
+        z-index: 10;
+        background-color: #059669; /* bg-emerald-600 */
+        color: #fff;
+        border: none;
+        padding: 15px 30px;
+        font-size: 1.5rem;
+        font-weight: bold;
+        border-radius: 50px;
+        cursor: pointer;
+        box-shadow: 0 4px 15px rgba(16, 185, 129, 0.4); /* emerald shadow */
+        transition: transform 0.2s;
+    }
+    .start-cam-btn:hover {
+        transform: scale(1.05);
+        background-color: #10b981; /* bg-emerald-500 */
+    }
+
+    /* HUD 儀表板介面 */
+    .hud-overlay {
+        position: absolute;
+        top: 0; left: 0; right: 0; bottom: 0;
+        z-index: 5;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        padding: 20px;
+        pointer-events: none;
+    }
+    .hud-top, .hud-bottom {
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-end;
+        width: 100%;
+    }
+    .hud-top {
+        align-items: flex-start;
+    }
+
+    .hud-widget {
+        background-color: rgba(15, 23, 42, 0.6); /* bg-slate-900/60 */
+        backdrop-filter: blur(5px);
+        padding: 15px 20px;
+        border-radius: 10px;
+        border: 1px solid rgba(30, 41, 59, 0.8); /* border-slate-800 */
+        text-shadow: 1px 1px 2px #000;
+    }
+
+    /* HUD: 狀態與檔位 */
+    .gear-indicator {
+        font-size: 2.5rem;
+        font-weight: bold;
+        color: #22d3ee; /* text-cyan-400 */
+        text-align: center;
+    }
+    .gear-indicator.reverse { color: #f87171; /* text-red-400 */ }
+    .status-text {
+        font-size: 1rem;
+        font-weight: bold;
+        margin-bottom: 5px;
+    }
+    .status-connected { color: #34d399; /* text-emerald-400 */ }
+    .status-disconnected { color: #f87171; /* text-red-400 */ }
+
+    /* HUD: 方向盤 */
+    .steering-widget {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+    }
+    .steering-wheel {
+        width: 100px;
+        height: 100px;
+        border: 8px solid #64748b; /* border-slate-500 */
+        border-radius: 50%;
+        position: relative;
+        transition: transform 0.05s linear;
+        margin-bottom: 10px;
+    }
+    .steering-wheel::before {
+        content: ''; position: absolute;
+        top: -8px; left: 50%; transform: translateX(-50%);
+        width: 10px; height: 16px; background-color: #22d3ee; border-radius: 2px;
+    }
+    .steering-wheel::after {
+        content: ''; position: absolute;
+        top: 50%; left: -4px; right: -4px; height: 8px;
+        background-color: #64748b; transform: translateY(-50%);
+    }
+    .angle-display {
+        font-size: 1.5rem; font-weight: bold; color: #22d3ee; font-family: monospace;
+    }
+
+    /* HUD: 車速與踏板 */
+    .speed-display {
+        font-size: 3rem;
+        font-weight: bold;
+        color: #fff;
+        font-family: monospace;
+        text-align: right;
+        margin-bottom: 10px;
+    }
+    .speed-unit { font-size: 1.2rem; color: #94a3b8; /* text-slate-400 */ }
+    .pedal-row {
+        margin-top: 10px;
+        width: 200px;
+    }
+    .pedal-row label {
+        display: block; font-weight: bold; margin-bottom: 5px; font-size: 0.9rem;
+    }
+    .bar-container {
+        width: 100%; height: 15px; background-color: rgba(0,0,0,0.5);
+        border-radius: 8px; overflow: hidden; border: 1px solid #475569; /* border-slate-600 */
+    }
+    .bar-fill { height: 100%; width: 0%; transition: width 0.05s linear; }
+    .gas-fill { background-color: #22d3ee; }
+    .brake-fill { background-color: #f87171; }
+
+    /* 底部按鍵區 */
+    .buttons-panel {
+        width: 100%; max-width: 1200px;
+        background-color: rgba(15, 23, 42, 0.8); /* bg-slate-900/80 */
+        border: 1px solid rgba(51, 65, 85, 0.5);
+        padding: 20px;
+        border-radius: 10px; box-sizing: border-box;
+    }
+    .buttons-panel h2 { margin-top: 0; font-size: 1.2rem; border-bottom: 1px solid #334155; padding-bottom: 10px; color: #e2e8f0; }
+    .buttons-grid {
+        display: grid; grid-template-columns: repeat(auto-fill, minmax(80px, 1fr)); gap: 10px;
+    }
+    .button-box {
+        background-color: #1e293b; /* bg-slate-800 */
+        border: 1px solid #334155; /* border-slate-700 */
+        color: #cbd5e1; /* text-slate-300 */
+        padding: 12px 5px; text-align: center;
+        border-radius: 5px; font-weight: bold; font-size: 0.85rem; transition: 0.1s;
+    }
+    .button-box.pressed {
+        background-color: #06b6d4; /* bg-cyan-500 */
+        color: #fff; transform: scale(0.95);
+    }
+
+    /* 彈出設定視窗 (Modal) */
+    .modal-overlay {
+        display: none; position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+        background-color: rgba(0, 0, 0, 0.7); z-index: 99;
+    }
+    .wheel-modal {
+        display: none; position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%);
+        background-color: #0f172a; /* bg-slate-900 */
+        padding: 25px; border-radius: 10px; z-index: 100;
+        width: 90%; max-width: 400px; box-shadow: 0 0 20px rgba(0,0,0,0.8); border: 1px solid #334155;
+    }
+    .wheel-modal h2 { margin-top: 0; color: #22d3ee; border-bottom: 1px solid #334155; padding-bottom: 10px; }
+    .setting-row { margin-bottom: 20px; }
+    .setting-row label { display: flex; justify-content: space-between; margin-bottom: 8px; font-weight: bold; }
+    .setting-row input[type="range"] { width: 100%; accent-color: #22d3ee; }
+    .setting-note { font-size: 0.8rem; color: #94a3b8; margin-top: 5px; }
+    .degree-selector { display: flex; gap: 15px; margin-top: 5px; }
+    .degree-selector label { font-weight: normal; cursor: pointer; }
+    .modal-btn-group { display: flex; justify-content: flex-end; margin-top: 20px; }
+    .modal-btn-group button {
+        background-color: #059669; /* bg-emerald-600 */
+        color: white; border: none; padding: 10px 20px;
+        border-radius: 5px; cursor: pointer; font-size: 1rem; font-weight: bold;
+    }
+  </style>
+</head>
+<body class="w-full h-screen bg-slate-950 text-slate-100 font-sans overflow-hidden flex flex-col selection:bg-cyan-900">
+
+  <!-- 頂部狀態列 (針對原 HTML 1 的介面) -->
+  <header id="main-header" class="flex justify-between items-center px-8 py-4 bg-slate-900/50 backdrop-blur-md border-b border-slate-800/50 z-10 transition-opacity">
+    <div class="flex items-center space-x-4">
+      <i data-lucide="clock" class="w-5 h-5 text-cyan-400"></i>
+      <span id="clock-display" class="text-xl font-medium tracking-wider">--:--</span>
+      <span class="text-sm text-slate-400 ml-4">24°C 外界溫度</span>
+    </div>
+    <div class="flex items-center space-x-6">
+      <div class="flex items-center space-x-2 text-cyan-400">
+        <i data-lucide="unlock" class="w-4 h-4"></i>
+        <span class="text-sm font-medium">車輛已解鎖</span>
+      </div>
+      <div class="flex items-center space-x-2 bg-slate-800 px-3 py-1 rounded-full transition-colors duration-300" id="driver-status-bg">
+        <span id="status-driver" class="text-sm font-medium">駕駛者: Pi Innovation</span>
+      </div>
+    </div>
+  </header>
+
+  <!-- 主要內容區 -->
+  <main class="flex-1 relative overflow-hidden flex flex-col">
+    <!-- 背景光暈效果 (僅在 HTML 1 視圖顯示) -->
+    <div id="glow-bg" class="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[800px] h-[800px] bg-cyan-900/20 rounded-full blur-[120px] pointer-events-none transition-opacity"></div>
+
+    <!-- ==========================================
+         主頁視圖 (Home View)
+         ========================================== -->
+    <div id="home-view" class="w-full h-full flex flex-col items-center justify-center p-8 animate-fade-in">
+      
+      <!-- 擬真車輛側視圖 SVG -->
+      <div class="relative w-full max-w-4xl h-80 mb-8 flex justify-center items-center group mt-4">
+        <!-- 車底陰影 -->
+        <div class="absolute bottom-4 left-1/2 -translate-x-1/2 w-4/5 h-12 bg-black/60 blur-xl rounded-[100%] transition-all duration-700 group-hover:bg-cyan-900/40"></div>
+        <!-- 環境光反射 -->
+        <div class="absolute bottom-12 left-1/2 -translate-x-1/2 w-3/4 h-8 bg-cyan-500/10 blur-2xl rounded-[100%]"></div>
+        
+        <svg viewBox="0 0 800 300" class="w-full h-full drop-shadow-2xl transition-transform duration-700 group-hover:scale-105 z-10">
+          <defs>
+            <linearGradient id="bodyGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#e2e8f0" />
+              <stop offset="50%" stop-color="#94a3b8" />
+              <stop offset="100%" stop-color="#475569" />
+            </linearGradient>
+            <linearGradient id="glassGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+              <stop offset="0%" stop-color="#020617" />
+              <stop offset="40%" stop-color="#0f172a" />
+              <stop offset="100%" stop-color="#1e293b" />
+            </linearGradient>
+            <radialGradient id="tireGradient" cx="50%" cy="50%" r="50%">
+              <stop offset="70%" stop-color="#000000" />
+              <stop offset="100%" stop-color="#1e293b" />
+            </radialGradient>
+            <linearGradient id="rimGradient" x1="0%" y1="0%" x2="100%" y2="100%">
+              <stop offset="0%" stop-color="#e2e8f0" />
+              <stop offset="100%" stop-color="#64748b" />
+            </linearGradient>
+          </defs>
+
+          <path d="M 120 220 C 120 200, 130 180, 160 170 L 200 160 C 250 160, 270 120, 310 95 C 350 70, 450 65, 500 75 C 560 85, 600 110, 620 130 C 650 150, 680 155, 710 165 C 730 170, 740 190, 740 210 C 740 230, 730 240, 710 240 L 140 240 C 130 240, 120 230, 120 220 Z" fill="url(#bodyGradient)" />
+          <path d="M 315 95 C 350 70, 440 68, 490 78 C 520 85, 570 115, 590 130 L 450 130 L 380 130 L 260 145 Z" fill="url(#glassGradient)" stroke="#334155" stroke-width="2"/>
+          <path d="M 430 70 L 410 130" stroke="#020617" stroke-width="12" />
+          <path d="M 130 230 L 720 230 L 710 245 L 140 245 Z" fill="#1e293b" />
+          <path d="M 140 245 L 710 245 L 700 250 L 150 250 Z" fill="#0f172a" />
+          
+          <path d="M 280 142 L 260 230 M 410 130 L 410 235 M 570 128 L 560 230" stroke="#475569" stroke-width="2" fill="none" opacity="0.6"/>
+          <rect x="360" y="145" width="25" height="5" rx="2" fill="#94a3b8" />
+          <rect x="520" y="142" width="25" height="5" rx="2" fill="#94a3b8" />
+
+          <path d="M 170 240 A 55 55 0 0 1 280 240" fill="#0f172a" />
+          <path d="M 550 240 A 55 55 0 0 1 660 240" fill="#0f172a" />
+
+          <circle cx="225" cy="240" r="45" fill="url(#tireGradient)" />
+          <circle cx="225" cy="240" r="30" fill="url(#rimGradient)" />
+          <path d="M 225 210 L 225 270 M 195 240 L 255 240 M 204 219 L 246 261 M 204 261 L 246 219" stroke="#334155" stroke-width="6" stroke-linecap="round" opacity="0.8"/>
+          <circle cx="225" cy="240" r="8" fill="#0f172a" />
+
+          <circle cx="605" cy="240" r="45" fill="url(#tireGradient)" />
+          <circle cx="605" cy="240" r="30" fill="url(#rimGradient)" />
+          <path d="M 605 210 L 605 270 M 575 240 L 635 240 M 584 219 L 626 261 M 584 261 L 626 219" stroke="#334155" stroke-width="6" stroke-linecap="round" opacity="0.8"/>
+          <circle cx="605" cy="240" r="8" fill="#0f172a" />
+
+          <path d="M 710 170 L 735 180 L 730 195 L 705 185 Z" fill="#fef08a" />
+          <path d="M 715 175 L 735 182 L 730 190 L 710 182 Z" fill="#ffffff" filter="blur(2px)"/>
+          <path d="M 125 185 L 140 180 L 145 195 L 125 205 Z" fill="#ef4444" />
+          <path d="M 125 190 L 140 185 L 142 195 L 125 200 Z" fill="#fca5a5" filter="blur(2px)"/>
+          <path d="M 160 170 C 250 160, 270 120, 310 95 C 350 70, 450 65, 500 75 C 560 85, 600 110, 620 130 L 590 135 C 570 120, 520 90, 490 85 C 440 75, 350 80, 315 105 C 275 130, 255 168, 165 178 Z" fill="#ffffff" opacity="0.2"/>
+        </svg>
+      </div>
+
+      <!-- 電量資訊與預估續航顯示 -->
+      <div class="flex space-x-16 mb-16">
+        <div class="flex flex-col items-center bg-slate-900/60 p-8 rounded-3xl border border-slate-800 backdrop-blur-sm w-64 shadow-2xl">
+          <div class="flex items-center space-x-3 mb-4 text-cyan-400">
+            <i data-lucide="zap" class="w-8 h-8"></i>
+            <span class="text-xl font-medium tracking-wider">剩餘電量</span>
+          </div>
+          <div class="text-6xl font-light tracking-tight mb-4 text-white">82<span class="text-3xl text-slate-400 ml-1">%</span></div>
+          <div class="w-full h-3 bg-slate-800 rounded-full overflow-hidden">
+            <div class="h-full bg-gradient-to-r from-cyan-600 to-cyan-400 rounded-full shadow-[0_0_10px_#06b6d4]" style="width: 82%;"></div>
+          </div>
+        </div>
+
+        <div class="flex flex-col items-center bg-slate-900/60 p-8 rounded-3xl border border-slate-800 backdrop-blur-sm w-64 shadow-2xl">
+          <div class="flex items-center space-x-3 mb-4 text-emerald-400">
+            <i data-lucide="battery-charging" class="w-8 h-8"></i>
+            <span class="text-xl font-medium tracking-wider">預估續航</span>
+          </div>
+          <div class="text-6xl font-light tracking-tight mb-2 text-white">
+            415<span class="text-3xl text-slate-400 ml-2">km</span>
+          </div>
+          <div class="text-slate-400 text-sm mt-2">基於近期駕駛習慣</div>
+        </div>
+      </div>
+
+      <!-- 操作按鈕區塊 -->
+      <div class="flex space-x-6">
+        <!-- 進入駕駛頁面按鈕 (修改為開啟選擇模式彈窗) -->
+        <button onclick="openSelectModeModal()" class="group relative px-8 py-4 bg-emerald-600 hover:bg-emerald-500 text-white rounded-2xl flex items-center space-x-4 border border-emerald-500/50 transition-all duration-300 shadow-lg hover:shadow-[0_0_20px_rgba(16,185,129,0.5)]">
+          <div class="bg-emerald-950 p-2 rounded-xl group-hover:bg-emerald-400/20 transition-colors">
+            <i data-lucide="play" class="w-6 h-6 text-emerald-100"></i>
+          </div>
+          <span class="text-xl font-medium tracking-wider">進入駕駛模式</span>
+        </button>
+
+        <!-- 進入設定按鈕 -->
+        <button onclick="switchView('settings')" class="group relative px-8 py-4 bg-slate-800 hover:bg-slate-700 text-white rounded-2xl flex items-center space-x-4 border border-slate-600 transition-all duration-300 shadow-lg hover:shadow-[0_0_20px_rgba(6,182,212,0.4)]">
+          <div class="bg-slate-950 p-2 rounded-xl group-hover:bg-cyan-500/20 transition-colors">
+            <i data-lucide="settings" class="w-6 h-6 text-cyan-400"></i>
+          </div>
+          <span class="text-xl font-medium tracking-wider">車輛設定與控制</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- ==========================================
+         鍵盤駕駛視圖 (Drive View - Keyboard, 原 HTML 1)
+         ========================================== -->
+    <div id="drive-keyboard-view" class="hidden w-full h-full flex-col p-8 animate-slide-in">
+      <!-- 頁面標頭 -->
+      <div class="flex items-center justify-between mb-2">
+        <div class="flex items-center">
+          <button onclick="switchView('home')" class="p-3 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition-colors mr-6 border border-slate-700 hover:border-slate-500">
+            <i data-lucide="chevron-left" class="w-6 h-6"></i>
+          </button>
+          <h1 class="text-3xl font-light tracking-wider">駕駛模式 <span class="text-lg text-cyan-500 ml-2">/// 轉向系統監控</span></h1>
+        </div>
+        
+        <!-- 藍牙連接按鈕 -->
+        <button id="btn-bluetooth-kb" onclick="connectMicrobit()" class="px-6 py-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl flex items-center space-x-3 border border-slate-600 transition-all duration-300">
+          <i data-lucide="bluetooth" id="icon-bt-kb" class="w-5 h-5 text-slate-400"></i>
+          <span id="text-bt-kb" class="font-medium tracking-wider text-slate-300">連接 micro:bit</span>
+        </button>
+      </div>
+
+      <!-- 駕駛畫面主體 (聚焦於前輪系統) -->
+      <div class="flex-1 flex flex-col items-center justify-center relative">
+        <!-- 俯視角車頭與雙輪系統 SVG -->
+        <div id="road-environment" class="relative w-full max-w-4xl h-[500px] flex justify-center items-center mt-2 rounded-3xl overflow-hidden border border-slate-800 bg-slate-900/30">
+          <svg viewBox="0 0 800 600" class="w-full h-full z-10 drop-shadow-2xl">
+            <defs>
+              <linearGradient id="chassisGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#e2e8f0" />
+                <stop offset="30%" stop-color="#94a3b8" />
+                <stop offset="100%" stop-color="#1e293b" />
+              </linearGradient>
+              <linearGradient id="suspensionGradient" x1="0%" y1="0%" x2="0%" y2="100%">
+                <stop offset="0%" stop-color="#475569" />
+                <stop offset="100%" stop-color="#1e293b" />
+              </linearGradient>
+              <linearGradient id="tireGradientTop" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#020617" />
+                <stop offset="20%" stop-color="#1e293b" />
+                <stop offset="80%" stop-color="#1e293b" />
+                <stop offset="100%" stop-color="#020617" />
+              </linearGradient>
+              <linearGradient id="glowG" x1="0%" y1="0%" x2="100%" y2="0%">
+                <stop offset="0%" stop-color="#06b6d4" stop-opacity="0.8" />
+                <stop offset="100%" stop-color="#3b82f6" stop-opacity="0.8" />
+              </linearGradient>
+            </defs>
+
+            <!-- 流動路面線條 -->
+            <g id="road-layer">
+              <line x1="80" y1="-100" x2="80" y2="700" stroke="#334155" stroke-width="4" class="road-lines" />
+              <line x1="280" y1="-100" x2="280" y2="700" stroke="#1e293b" stroke-width="2" class="road-lines" />
+              <line x1="720" y1="-100" x2="720" y2="700" stroke="#334155" stroke-width="4" class="road-lines" />
+              <line x1="520" y1="-100" x2="520" y2="700" stroke="#1e293b" stroke-width="2" class="road-lines" />
+            </g>
+
+            <!-- 車輛主結構 -->
+            <g id="car-top-view">
+              <path d="M 250 140 L 550 140 L 580 180 L 220 180 Z" fill="#0f172a" stroke="#334155" stroke-width="2" />
+              <rect x="350" y="140" width="100" height="40" fill="url(#glowG)" opacity="0.6" />
+              <line x1="250" y1="160" x2="550" y2="160" stroke="#06b6d4" stroke-width="2" opacity="0.8"/>
+              <path d="M 380 140 L 420 140 L 450 350 L 350 350 Z" fill="url(#chassisGradient)" />
+              <path d="M 330 350 L 470 350 L 500 700 L 300 700 Z" fill="url(#chassisGradient)" stroke="#475569" stroke-width="2" />
+
+              <g id="suspension-left">
+                <path d="M 360 280 L 160 250" stroke="url(#suspensionGradient)" stroke-width="12" stroke-linecap="round" />
+                <path d="M 360 330 L 160 250" stroke="url(#suspensionGradient)" stroke-width="12" stroke-linecap="round" />
+                <path d="M 370 240 L 160 230" stroke="#06b6d4" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+              </g>
+
+              <g id="suspension-right">
+                <path d="M 440 280 L 640 250" stroke="url(#suspensionGradient)" stroke-width="12" stroke-linecap="round" />
+                <path d="M 440 330 L 640 250" stroke="url(#suspensionGradient)" stroke-width="12" stroke-linecap="round" />
+                <path d="M 430 240 L 640 230" stroke="#06b6d4" stroke-width="6" stroke-linecap="round" opacity="0.7"/>
+              </g>
+
+              <!-- 左前輪 -->
+              <g id="steer-wheel-fl" class="steer-transition" style="transform-origin: 160px 250px;">
+                <rect x="120" y="140" width="80" height="220" rx="12" fill="url(#tireGradientTop)" stroke="#0f172a" stroke-width="3"/>
+                <line x1="130" y1="180" x2="190" y2="180" stroke="#0f172a" stroke-width="4"/>
+                <line x1="130" y1="220" x2="190" y2="220" stroke="#0f172a" stroke-width="4"/>
+                <line x1="130" y1="260" x2="190" y2="260" stroke="#0f172a" stroke-width="4"/>
+                <line x1="130" y1="300" x2="190" y2="300" stroke="#0f172a" stroke-width="4"/>
+                <line x1="130" y1="340" x2="190" y2="340" stroke="#0f172a" stroke-width="4"/>
+                <circle cx="160" cy="250" r="10" fill="#334155" stroke="#06b6d4" stroke-width="2"/>
+              </g>
+
+              <!-- 右前輪 -->
+              <g id="steer-wheel-fr" class="steer-transition" style="transform-origin: 640px 250px;">
+                <rect x="600" y="140" width="80" height="220" rx="12" fill="url(#tireGradientTop)" stroke="#0f172a" stroke-width="3"/>
+                <line x1="610" y1="180" x2="670" y2="180" stroke="#0f172a" stroke-width="4"/>
+                <line x1="610" y1="220" x2="670" y2="220" stroke="#0f172a" stroke-width="4"/>
+                <line x1="610" y1="260" x2="670" y2="260" stroke="#0f172a" stroke-width="4"/>
+                <line x1="610" y1="300" x2="670" y2="300" stroke="#0f172a" stroke-width="4"/>
+                <line x1="610" y1="340" x2="670" y2="340" stroke="#0f172a" stroke-width="4"/>
+                <circle cx="640" cy="250" r="10" fill="#334155" stroke="#06b6d4" stroke-width="2"/>
+              </g>
+            </g>
+          </svg>
+        </div>
+
+        <!-- 鍵盤操作提示 -->
+        <div class="mt-6 bg-slate-900/80 border border-slate-700/50 backdrop-blur-md rounded-2xl p-6 shadow-2xl flex items-center space-x-6 z-20">
+          <div class="flex items-center space-x-4">
+            <kbd id="kbd-w" class="w-12 h-12 flex items-center justify-center bg-slate-800 border border-slate-600 rounded-lg text-xl font-bold text-white shadow-[0_4px_0_#475569] transition-all">W</kbd>
+            <span class="text-slate-300 font-medium tracking-wider">前進</span>
+          </div>
+          <div class="w-px h-10 bg-slate-700"></div>
+          <div class="flex items-center space-x-4">
+            <kbd id="kbd-s" class="w-12 h-12 flex items-center justify-center bg-slate-800 border border-slate-600 rounded-lg text-xl font-bold text-white shadow-[0_4px_0_#475569] transition-all">S</kbd>
+            <span class="text-slate-300 font-medium tracking-wider">後退</span>
+          </div>
+          <div class="w-px h-10 bg-slate-700"></div>
+          <div class="flex items-center space-x-4">
+            <kbd id="kbd-a" class="w-12 h-12 flex items-center justify-center bg-slate-800 border border-slate-600 rounded-lg text-xl font-bold text-white shadow-[0_4px_0_#475569] transition-all">A</kbd>
+            <span class="text-slate-300 font-medium tracking-wider">左轉</span>
+          </div>
+          <div class="w-px h-10 bg-slate-700"></div>
+          <div class="flex items-center space-x-4">
+            <kbd id="kbd-d" class="w-12 h-12 flex items-center justify-center bg-slate-800 border border-slate-600 rounded-lg text-xl font-bold text-white shadow-[0_4px_0_#475569] transition-all">D</kbd>
+            <span class="text-slate-300 font-medium tracking-wider">右轉</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ==========================================
+         方向盤駕駛視圖 (Drive View - Wheel, 原 HTML 2)
+         ========================================== -->
+    <div id="drive-wheel-view" class="hidden w-full h-full flex-col items-center p-5 overflow-y-auto animate-slide-in text-slate-100" style="font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif;">
+        <button onclick="switchView('home')" style="align-self: flex-start; margin-bottom: 10px; background: #1e293b; color: #cbd5e1; border: 1px solid #475569; padding: 10px 20px; border-radius: 8px; cursor: pointer; font-weight: bold; transition: 0.2s;" onmouseover="this.style.backgroundColor='#334155'; this.style.color='#fff';" onmouseout="this.style.backgroundColor='#1e293b'; this.style.color='#cbd5e1';">
+            ← 返回主頁
+        </button>
+
+        <h1 class="text-cyan-400 mb-4 text-center uppercase tracking-[2px] text-[2em] font-bold">PXN V900 FPV 控制中心</h1>
+
+        <div class="top-panel">
+            <div class="btn-group">
+                <button id="connectBluetooth">連線 micro:bit (藍牙)</button>
+                <button id="connectUSB">連線 micro:bit (USB)</button>
+                <button id="openSettings" class="btn-settings">⚙️ 轉向與設定</button>
+            </div>
+            <div class="output-data" id="output-data-display">
+                發送封包: "180, 0"
+            </div>
+        </div>
+    
+        <div class="fpv-container">
+            <video id="webcam-video" autoplay playsinline muted></video>
+            <button id="startCamBtn" class="start-cam-btn">📷 啟動 FPV 鏡頭</button>
+    
+            <div class="hud-overlay" id="hud-container" style="display: none;">
+                <div class="hud-top">
+                    <div class="hud-widget">
+                        <div id="gear-indicator" class="gear-indicator">D</div>
+                        <div style="text-align: center; font-size: 0.9rem; color: #94a3b8;">GEAR</div>
+                    </div>
+                    <div class="hud-widget">
+                        <div id="wheel-status" class="status-text status-connected">方向盤：等待連接...</div>
+                        <div id="microbit-status" class="status-text status-disconnected">micro:bit：未連接</div>
+                    </div>
+                </div>
+    
+                <div class="hud-bottom">
+                    <div class="hud-widget steering-widget">
+                        <div class="steering-wheel" id="steering-wheel-visual"></div>
+                        <div class="angle-display" id="steering-angle-text">0°</div>
+                    </div>
+    
+                    <div class="hud-widget">
+                        <div class="speed-display"><span id="speed-text">0</span> <span class="speed-unit">PWR</span></div>
+                        <div class="pedal-row">
+                            <label style="color: #22d3ee;">ACCEL (油門)</label>
+                            <div class="bar-container"><div class="bar-fill gas-fill" id="gas-bar"></div></div>
+                        </div>
+                        <div class="pedal-row">
+                            <label style="color: #f87171;">BRAKE (剎車)</label>
+                            <div class="bar-container"><div class="bar-fill brake-fill" id="brake-bar"></div></div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    
+        <div class="buttons-panel" id="buttons-panel" style="display: none;">
+            <h2>輔助按鍵狀態 (Buttons)</h2>
+            <div class="buttons-grid" id="buttons-display"></div>
+        </div>
+    
+        <!-- 這是 HTML 2 的專屬 Modal -->
+        <div class="modal-overlay" id="modalOverlay"></div>
+        <div class="wheel-modal" id="settingsModal">
+            <h2>進階設定</h2>
+            
+            <div class="setting-row">
+                <label><span>方向盤實體度數</span></label>
+                <div class="degree-selector">
+                    <label><input type="radio" name="wheelDegree" value="900" checked> 900°</label>
+                    <label><input type="radio" name="wheelDegree" value="270"> 270°</label>
+                </div>
+                <div class="setting-note">請確認此處設定與實體方向盤後方開關一致。</div>
+            </div>
+    
+            <div class="setting-row">
+                <label>
+                    <span>死區 (Deadzone)</span>
+                    <span id="dz-value-display">5%</span>
+                </label>
+                <input type="range" id="deadzoneInput" min="0" max="30" value="5">
+                <div class="setting-note">中心無效區。增加此值可防止方向盤微小抖動導致偏航。</div>
+            </div>
+    
+            <div class="setting-row">
+                <label>
+                    <span>靈敏度 (Sensitivity)</span>
+                    <span id="sens-value-display">100%</span>
+                </label>
+                <input type="range" id="sensitivityInput" min="50" max="250" value="100">
+                <div class="setting-note">大於 100% 時，不需將方向盤轉到底即可達到最大轉向。</div>
+            </div>
+    
+            <div class="modal-btn-group">
+                <button id="saveSettings">確定</button>
+            </div>
+        </div>
+    </div>
+
+    <!-- ==========================================
+         設定視圖 (Settings View, 原 HTML 1)
+         ========================================== -->
+    <div id="settings-view" class="hidden w-full h-full flex-col p-8 animate-slide-in">
+      <!-- 頁面標頭 -->
+      <div class="flex items-center mb-8">
+        <button onclick="switchView('home')" class="p-3 bg-slate-800 hover:bg-slate-700 text-slate-300 hover:text-white rounded-xl transition-colors mr-6 border border-slate-700 hover:border-slate-500">
+          <i data-lucide="chevron-left" class="w-6 h-6"></i>
+        </button>
+        <h1 class="text-3xl font-light tracking-wider">車門與鎖定控制</h1>
+      </div>
+
+      <div class="flex-1 flex flex-row items-center justify-between px-12 pb-12">
+        <!-- 左側：車輛俯視圖與動畫 -->
+        <div class="flex-1 flex justify-center items-center relative">
+          <div class="w-[350px] h-[600px] relative">
+            <svg viewBox="-50 -100 400 800" class="w-full h-full drop-shadow-2xl overflow-visible">
+              <defs>
+                <linearGradient id="beamGrad" x1="0%" y1="100%" x2="0%" y2="0%">
+                  <stop offset="0%" stop-color="#fef08a" stop-opacity="0.8" />
+                  <stop offset="100%" stop-color="#fef08a" stop-opacity="0" />
+                </linearGradient>
+              </defs>
+
+              <rect x="75" y="45" width="150" height="510" rx="45" fill="rgba(0,0,0,0.4)" filter="blur(10px)"/>
+              <rect x="85" y="150" width="130" height="280" rx="20" fill="#020617"/>
+              <rect x="95" y="200" width="45" height="50" rx="8" fill="#1e293b"/>
+              <rect x="160" y="200" width="45" height="50" rx="8" fill="#1e293b"/>
+              <rect x="95" y="320" width="110" height="50" rx="8" fill="#1e293b"/>
+              <rect x="140" y="160" width="20" height="80" rx="10" fill="#0f172a"/>
+
+              <path d="M 100 50 L 200 50 A 30 30 0 0 1 230 80 L 230 140 L 70 140 L 70 80 A 30 30 0 0 1 100 50 Z" fill="#1e293b" stroke="#334155" stroke-width="2"/>
+              <path d="M 70 420 L 230 420 L 230 520 A 30 30 0 0 1 200 550 L 100 550 A 30 30 0 0 1 70 520 Z" fill="#1e293b" stroke="#334155" stroke-width="2"/>
+
+              <path d="M 85 145 Q 150 120 215 145 L 200 180 L 100 180 Z" fill="#0f172a" opacity="0.9" />
+              <path d="M 85 415 Q 150 440 215 415 L 200 380 L 100 380 Z" fill="#0f172a" opacity="0.9" />
+              <rect x="105" y="190" width="90" height="180" rx="10" fill="#0f172a" opacity="0.7"/>
+
+              <!-- 車燈光束 (初始隱藏) -->
+              <g id="headlights-beam" class="transition-opacity duration-500" style="opacity: 0;">
+                <polygon points="80,60 115,50 140,-80 10,-80" fill="url(#beamGrad)" />
+                <polygon points="185,50 220,60 290,-80 160,-80" fill="url(#beamGrad)" />
+              </g>
+
+              <!-- 動態車門區塊 -->
+              <g id="door-g-fl" class="door-transition" style="transform-origin: 70px 150px; transform: rotate(0deg);">
+                <path d="M 70 140 L 70 280 Q 55 260 70 140 Z" fill="#3b82f6" opacity="0" /> 
+                <rect id="door-rect-fl" x="66" y="145" width="8" height="130" rx="4" fill="#334155" stroke="none" stroke-width="1"/>
+              </g>
+
+              <g id="door-g-fr" class="door-transition" style="transform-origin: 230px 150px; transform: rotate(0deg);">
+                <rect id="door-rect-fr" x="226" y="145" width="8" height="130" rx="4" fill="#334155" stroke="none" stroke-width="1"/>
+              </g>
+
+              <g id="door-g-rl" class="door-transition" style="transform-origin: 70px 285px; transform: rotate(0deg);">
+                <rect id="door-rect-rl" x="66" y="280" width="8" height="130" rx="4" fill="#334155" stroke="none" stroke-width="1"/>
+              </g>
+
+              <g id="door-g-rr" class="door-transition" style="transform-origin: 230px 285px; transform: rotate(0deg);">
+                <rect id="door-rect-rr" x="226" y="280" width="8" height="130" rx="4" fill="#334155" stroke="none" stroke-width="1"/>
+              </g>
+            </svg>
+          </div>
+        </div>
+
+        <!-- 右側：控制面板 -->
+        <div class="w-[450px] bg-slate-900/80 border border-slate-700/50 backdrop-blur-md rounded-3xl p-8 shadow-2xl flex flex-col h-full max-h-[680px]">
+          <h2 class="text-xl font-medium text-cyan-400 mb-4 flex items-center">
+            <i data-lucide="unlock" class="w-5 h-5 mr-2"></i> 獨立車門控制
+          </h2>
+          
+          <div class="grid grid-cols-2 gap-4 mb-6">
+            <button id="btn-fl" onclick="toggleDoor('fl')" class="relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-slate-800 border-slate-700 hover:border-slate-500">
+              <div class="flex items-center justify-between w-full mb-2">
+                <span class="text-lg font-medium text-white">左前門</span>
+                <div id="indicator-fl" class="w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600"></div>
+              </div>
+              <span id="text-fl" class="text-sm font-bold tracking-wider text-slate-400">已關閉 CLOSED</span>
+            </button>
+            
+            <button id="btn-fr" onclick="toggleDoor('fr')" class="relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-slate-800 border-slate-700 hover:border-slate-500">
+              <div class="flex items-center justify-between w-full mb-2">
+                <span class="text-lg font-medium text-white">右前門</span>
+                <div id="indicator-fr" class="w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600"></div>
+              </div>
+              <span id="text-fr" class="text-sm font-bold tracking-wider text-slate-400">已關閉 CLOSED</span>
+            </button>
+
+            <button id="btn-rl" onclick="toggleDoor('rl')" class="relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-slate-800 border-slate-700 hover:border-slate-500">
+              <div class="flex items-center justify-between w-full mb-2">
+                <span class="text-lg font-medium text-white">左後門</span>
+                <div id="indicator-rl" class="w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600"></div>
+              </div>
+              <span id="text-rl" class="text-sm font-bold tracking-wider text-slate-400">已關閉 CLOSED</span>
+            </button>
+
+            <button id="btn-rr" onclick="toggleDoor('rr')" class="relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-slate-800 border-slate-700 hover:border-slate-500">
+              <div class="flex items-center justify-between w-full mb-2">
+                <span class="text-lg font-medium text-white">右後門</span>
+                <div id="indicator-rr" class="w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600"></div>
+              </div>
+              <span id="text-rr" class="text-sm font-bold tracking-wider text-slate-400">已關閉 CLOSED</span>
+            </button>
+          </div>
+
+          <h2 class="text-xl font-medium text-cyan-400 mb-4 flex items-center">
+            <i data-lucide="lightbulb" class="w-5 h-5 mr-2"></i> 燈光控制
+          </h2>
+          
+          <div class="mb-auto">
+            <button id="btn-headlight" onclick="toggleHeadlight()" class="relative w-full overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-row items-center justify-between bg-slate-800 border-slate-700 hover:border-slate-500">
+              <div class="flex items-center space-x-4">
+                <div id="icon-headlight-wrapper" class="p-3 bg-slate-700 rounded-xl transition-colors duration-300">
+                  <i data-lucide="lightbulb" id="icon-headlight" class="w-6 h-6 text-slate-400 transition-colors duration-300"></i>
+                </div>
+                <div class="flex flex-col items-start">
+                  <span class="text-lg font-medium text-white mb-1">前置大燈</span>
+                  <span id="text-headlight" class="text-sm font-bold tracking-wider text-slate-400">已關閉 OFF</span>
+                </div>
+              </div>
+              <div id="indicator-headlight" class="w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600"></div>
+            </button>
+          </div>
+
+          <div class="border-t border-slate-800 pt-6 mt-6">
+            <h2 class="text-sm font-medium text-slate-400 mb-4 tracking-wider uppercase">快捷操作</h2>
+            <div class="flex space-x-4">
+              <button onclick="setAllDoors(true)" class="flex-1 py-4 bg-slate-800 hover:bg-slate-700 rounded-xl font-medium transition-colors border border-slate-700 hover:border-cyan-500/50 text-cyan-400">
+                全部打開
+              </button>
+              <button onclick="setAllDoors(false)" class="flex-1 py-4 bg-cyan-600 hover:bg-cyan-500 rounded-xl font-medium transition-colors text-white shadow-[0_0_15px_rgba(6,182,212,0.3)]">
+                全部關閉
+              </button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+  </main>
+
+  <!-- ==========================================
+       彈出視窗 (Modal) - 選擇駕駛模式
+       ========================================== -->
+  <div id="select-mode-modal" class="hidden fixed inset-0 bg-slate-950/80 backdrop-blur-sm flex items-center justify-center z-50">
+    <div class="bg-slate-900 border border-slate-700 p-8 rounded-3xl shadow-2xl max-w-lg w-full">
+      <div class="flex justify-between items-center mb-6">
+        <h2 class="text-2xl font-light text-white">選擇駕駛控制模式</h2>
+        <button onclick="closeSelectModeModal()" class="text-slate-400 hover:text-white transition-colors">
+          <i data-lucide="x" class="w-6 h-6"></i>
+        </button>
+      </div>
+      <div class="grid grid-cols-2 gap-4">
+        <button onclick="enterMode('keyboard')" class="group flex flex-col items-center justify-center p-8 bg-slate-800 hover:bg-slate-700 border border-slate-600 hover:border-cyan-500/50 rounded-2xl transition-all duration-300">
+          <i data-lucide="keyboard" class="w-12 h-12 text-cyan-400 mb-4 group-hover:scale-110 transition-transform"></i>
+          <span class="text-lg font-medium text-white">鍵盤控制</span>
+          <span class="text-sm text-slate-400 mt-2">W A S D 控制</span>
+        </button>
+        <button onclick="enterMode('wheel')" class="group flex flex-col items-center justify-center p-8 bg-slate-800 hover:bg-slate-700 border border-slate-600 hover:border-emerald-500/50 rounded-2xl transition-all duration-300">
+          <i data-lucide="gamepad-2" class="w-12 h-12 text-emerald-400 mb-4 group-hover:scale-110 transition-transform"></i>
+          <span class="text-lg font-medium text-white">方向盤控制</span>
+          <span class="text-sm text-slate-400 mt-2">FPV 鏡頭與儀表板</span>
+        </button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ==========================================
+       腳本區：交互邏輯控制與藍牙連線
+       ========================================== -->
+  <script>
+    document.addEventListener('DOMContentLoaded', () => {
+      lucide.createIcons();
+      updateTime();
+      setInterval(updateTime, 1000);
+      renderUI();
+    });
+
+    // ------------------------------------
+    // 共用邏輯：UI 切換與時間
+    // ------------------------------------
+    const state = {
+      view: 'home',
+      microbitConnected: false,
+      microbitDevice: null,
+      uartRxCharacteristic: null,
+      headlight: false, 
+      doors: { fl: false, fr: false, rl: false, rr: false }
+    };
+
+    function updateTime() {
+      const now = new Date();
+      document.getElementById('clock-display').innerText = now.toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false });
+    }
+
+    function switchView(targetView) {
+      state.view = targetView;
+      const views = ['home-view', 'drive-keyboard-view', 'drive-wheel-view', 'settings-view'];
+      
+      const header = document.getElementById('main-header');
+      const glowBg = document.getElementById('glow-bg');
+      
+      if (targetView === 'drive-wheel') {
+        header.style.display = 'none';
+        glowBg.style.display = 'none';
+      } else {
+        header.style.display = 'flex';
+        glowBg.style.display = 'block';
+      }
+
+      views.forEach(v => {
+        const el = document.getElementById(v);
+        if (v === `${targetView}-view`) {
+          el.classList.remove('hidden');
+          el.classList.add('flex');
+          // 重新觸發動畫
+          el.classList.remove('animate-fade-in', 'animate-slide-in');
+          void el.offsetWidth;
+          el.classList.add(targetView === 'home' ? 'animate-fade-in' : 'animate-slide-in');
+        } else {
+          el.classList.add('hidden');
+          el.classList.remove('flex');
+        }
+      });
+    }
+
+    // ------------------------------------
+    // 選擇模式 Modal 邏輯
+    // ------------------------------------
+    function openSelectModeModal() {
+      document.getElementById('select-mode-modal').classList.remove('hidden');
+    }
+    
+    function closeSelectModeModal() {
+      document.getElementById('select-mode-modal').classList.add('hidden');
+    }
+
+    function enterMode(mode) {
+      closeSelectModeModal();
+      if (mode === 'keyboard') {
+        switchView('drive-keyboard');
+      } else {
+        switchView('drive-wheel');
+      }
+    }
+
+    // ------------------------------------
+    // 共用藍牙/連線邏輯
+    // ------------------------------------
+    const MICROBIT_UART_SERVICE = '6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+    const MICROBIT_UART_RX = '6e400003-b5a3-f393-e0a9-e50e24dcca9e'; 
+    let serialPort = null; // 用於 USB (Wheel View)
+
+    async function connectMicrobit() {
+      if (state.microbitConnected) {
+        if (state.microbitDevice && state.microbitDevice.gatt.connected) {
+          state.microbitDevice.gatt.disconnect();
+        }
+        return;
+      }
+      try {
+        const device = await navigator.bluetooth.requestDevice({
+          filters: [{ namePrefix: "BBC micro:bit" }],
+          optionalServices: [MICROBIT_UART_SERVICE]
+        });
+        device.addEventListener('gattserverdisconnected', onDisconnected);
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(MICROBIT_UART_SERVICE);
+        const rxCharacteristic = await service.getCharacteristic(MICROBIT_UART_RX);
+        
+        state.microbitDevice = device;
+        state.microbitConnected = true;
+        state.uartRxCharacteristic = rxCharacteristic;
+        updateSharedConnectionStatus(true, "藍牙已連線");
+        renderUI();
+      } catch (error) {
+        console.error("藍牙連線失敗:", error);
+      }
+    }
+
+    // 供 HTML 2 UI 使用的函式 (直接綁定到相同邏輯)
+    document.getElementById("connectBluetooth").addEventListener("click", connectMicrobit);
+    
+    document.getElementById("connectUSB").addEventListener("click", async () => {
+      try {
+          updateSharedConnectionStatus(false, "請選擇序列埠...");
+          serialPort = await navigator.serial.requestPort();
+          await serialPort.open({ baudRate: 9600 });
+          state.microbitConnected = true;
+          updateSharedConnectionStatus(true, "USB 已連接");
+      } catch (err) {
+          updateSharedConnectionStatus(false, "USB 連接失敗", true);
+          console.error(err);
+      }
+    });
+
+    function onDisconnected() {
+      state.microbitConnected = false;
+      state.microbitDevice = null;
+      state.uartRxCharacteristic = null;
+      serialPort = null;
+      updateSharedConnectionStatus(false, "已斷開");
+      renderUI();
+    }
+
+    function updateSharedConnectionStatus(isConnected, message, isError=false) {
+      // HTML 1 的 Header UI
+      document.getElementById('status-driver').innerText = isConnected ? `系統狀態: ${message}` : "系統狀態: 未連線";
+      document.getElementById('driver-status-bg').className = isConnected 
+        ? "flex items-center space-x-2 bg-emerald-900/50 border border-emerald-500/50 px-3 py-1 rounded-full transition-colors duration-300 text-emerald-400"
+        : "flex items-center space-x-2 bg-slate-800 px-3 py-1 rounded-full transition-colors duration-300";
+
+      // HTML 2 的 HUD UI
+      const el = document.getElementById("microbit-status");
+      el.textContent = `micro:bit：${message}`;
+      el.className = isConnected ? "status-text status-connected" : (isError ? "status-text status-disconnected" : "status-text status-disconnected");
+    }
+
+    async function sendUARTCommand(cmd) {
+      if (!state.microbitConnected) return;
+      
+      const dataStr = cmd + '\n';
+      try {
+        const encoder = new TextEncoder();
+        const data = encoder.encode(dataStr);
+        
+        if (serialPort?.writable) {
+            const writer = serialPort.writable.getWriter();
+            await writer.write(data);
+            writer.releaseLock();
+            return;
+        }
+
+        if (state.uartRxCharacteristic) {
+            if (state.uartRxCharacteristic.properties.writeWithoutResponse) {
+                await state.uartRxCharacteristic.writeValueWithoutResponse(data);
+            } else {
+                await state.uartRxCharacteristic.writeValue(data);
+            }
+        }
+      } catch (error) {
+        console.error("發送指令失敗:", error);
+      }
+    }
+
+    // ------------------------------------
+    // HTML 1: 鍵盤駕駛邏輯與設定
+    // ------------------------------------
+    const keysPressed = { w: false, s: false, a: false, d: false };
+    const doorAngles = { fl: 55, fr: -55, rl: 55, rr: -55 };
+
+    function updateCarState() {
+      if (state.view !== 'drive-keyboard') return;
+      let speed = 0, angle = 180, sound = 0;
+
+      if (keysPressed.w && !keysPressed.s) speed = 100;
+      if (keysPressed.s && !keysPressed.w) speed = -100;
+      if (keysPressed.a && !keysPressed.d) angle = 170;
+      if (keysPressed.d && !keysPressed.a) angle = 190;
+
+      const wheelFL = document.getElementById('steer-wheel-fl');
+      const wheelFR = document.getElementById('steer-wheel-fr');
+      const steerAngleVis = 45; 
+
+      if (angle === 170) {
+        wheelFL.style.transform = `rotate(-${steerAngleVis}deg)`;
+        wheelFR.style.transform = `rotate(-${steerAngleVis}deg)`;
+      } else if (angle === 190) {
+        wheelFL.style.transform = `rotate(${steerAngleVis}deg)`;
+        wheelFR.style.transform = `rotate(${steerAngleVis}deg)`;
+      } else {
+        wheelFL.style.transform = 'rotate(0deg)';
+        wheelFR.style.transform = 'rotate(0deg)';
+      }
+
+      sendUARTCommand(`${angle},${speed},${sound}`);
+    }
+
+    window.addEventListener('keydown', (e) => {
+      if (state.view !== 'drive-keyboard') return; 
+      const key = e.key.toLowerCase();
+      const roadLayer = document.getElementById('road-layer');
+      let stateChanged = false;
+
+      if (keysPressed.hasOwnProperty(key) && !keysPressed[key]) {
+        keysPressed[key] = true;
+        document.getElementById(`kbd-${key}`).classList.add('translate-y-1', 'shadow-none', 'bg-cyan-600', 'border-cyan-400');
+        if (key === 'w') roadLayer.classList.add('road-moving-fwd');
+        if (key === 's') roadLayer.classList.add('road-moving-bwd');
+        stateChanged = true;
+      }
+      if (stateChanged) updateCarState();
+    });
+
+    window.addEventListener('keyup', (e) => {
+      if (state.view !== 'drive-keyboard') return;
+      const key = e.key.toLowerCase();
+      const roadLayer = document.getElementById('road-layer');
+      let stateChanged = false;
+      
+      if (keysPressed.hasOwnProperty(key) && keysPressed[key]) {
+        keysPressed[key] = false;
+        document.getElementById(`kbd-${key}`).classList.remove('translate-y-1', 'shadow-none', 'bg-cyan-600', 'border-cyan-400');
+        if (key === 'w') roadLayer.classList.remove('road-moving-fwd');
+        if (key === 's') roadLayer.classList.remove('road-moving-bwd');
+        stateChanged = true;
+      }
+      if (stateChanged) updateCarState();
+    });
+
+    function toggleDoor(doorKey) { state.doors[doorKey] = !state.doors[doorKey]; renderUI(); }
+    function toggleHeadlight() { state.headlight = !state.headlight; renderUI(); }
+    function setAllDoors(isOpen) { state.doors = { fl: isOpen, fr: isOpen, rl: isOpen, rr: isOpen }; renderUI(); }
+
+    function renderUI() {
+      // 1. 更新鍵盤視圖藍牙按鈕狀態
+      const btnBt = document.getElementById('btn-bluetooth-kb');
+      const textBt = document.getElementById('text-bt-kb');
+      const iconBt = document.getElementById('icon-bt-kb');
+
+      if (btnBt && textBt && iconBt) {
+        if (state.microbitConnected) {
+          btnBt.className = "px-6 py-3 bg-cyan-900/40 hover:bg-cyan-800/60 text-white rounded-xl flex items-center space-x-3 border border-cyan-500/50 transition-all duration-300 shadow-[0_0_15px_rgba(6,182,212,0.3)]";
+          iconBt.className = "w-5 h-5 text-cyan-400";
+          textBt.className = "font-medium tracking-wider text-cyan-100";
+          textBt.innerText = "斷開 micro:bit";
+        } else {
+          btnBt.className = "px-6 py-3 bg-slate-800 hover:bg-slate-700 text-white rounded-xl flex items-center space-x-3 border border-slate-600 transition-all duration-300";
+          iconBt.className = "w-5 h-5 text-slate-400";
+          textBt.className = "font-medium tracking-wider text-slate-300";
+          textBt.innerText = "連接 micro:bit";
+        }
+      }
+
+      // 2. 更新車門狀態 UI
+      Object.keys(state.doors).forEach(key => {
+        const isOpen = state.doors[key];
+        const doorGroup = document.getElementById(`door-g-${key}`);
+        const doorRect = document.getElementById(`door-rect-${key}`);
+        
+        if (doorGroup && doorRect) {
+          const angle = isOpen ? doorAngles[key] : 0;
+          doorGroup.style.transform = `rotate(${angle}deg)`;
+          
+          doorRect.setAttribute('fill', isOpen ? '#06b6d4' : '#334155');
+          if (isOpen) {
+            doorRect.setAttribute('stroke', '#22d3ee');
+          } else {
+            doorRect.removeAttribute('stroke');
+          }
+        }
+
+        const btn = document.getElementById(`btn-${key}`);
+        const text = document.getElementById(`text-${key}`);
+        const indicator = document.getElementById(`indicator-${key}`);
+
+        if (btn && text && indicator) {
+          if (isOpen) {
+            btn.className = "relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-cyan-900/30 border-cyan-500/50 shadow-[0_0_15px_rgba(6,182,212,0.15)]";
+            text.className = "text-sm font-bold tracking-wider text-cyan-400";
+            text.innerText = "已打開 OPEN";
+            indicator.className = "w-3 h-3 rounded-full transition-colors duration-300 bg-cyan-400 shadow-[0_0_8px_#22d3ee]";
+          } else {
+            btn.className = "relative overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-col items-start bg-slate-800 border-slate-700 hover:border-slate-500";
+            text.className = "text-sm font-bold tracking-wider text-slate-400";
+            text.innerText = "已關閉 CLOSED";
+            indicator.className = "w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600";
+          }
+        }
+      });
+
+      // 3. 更新車燈狀態 UI
+      const beam = document.getElementById('headlights-beam');
+      const btnHl = document.getElementById('btn-headlight');
+      const textHl = document.getElementById('text-headlight');
+      const iconHlWrapper = document.getElementById('icon-headlight-wrapper');
+      const iconHl = document.getElementById('icon-headlight');
+      const indicatorHl = document.getElementById('indicator-headlight');
+
+      if (beam && btnHl) {
+        if (state.headlight) {
+          beam.style.opacity = '1';
+          btnHl.className = "relative w-full overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-row items-center justify-between bg-yellow-900/20 border-yellow-500/50 shadow-[0_0_15px_rgba(253,224,71,0.15)]";
+          iconHlWrapper.className = "p-3 bg-yellow-500/20 rounded-xl transition-colors duration-300";
+          iconHl.classList.remove('text-slate-400');
+          iconHl.classList.add('text-yellow-400');
+          textHl.className = "text-sm font-bold tracking-wider text-yellow-400";
+          textHl.innerText = "已開啟 ON";
+          indicatorHl.className = "w-3 h-3 rounded-full transition-colors duration-300 bg-yellow-400 shadow-[0_0_8px_#facc15]";
+        } else {
+          beam.style.opacity = '0';
+          btnHl.className = "relative w-full overflow-hidden p-6 rounded-2xl border transition-all duration-300 flex flex-row items-center justify-between bg-slate-800 border-slate-700 hover:border-slate-500";
+          iconHlWrapper.className = "p-3 bg-slate-700 rounded-xl transition-colors duration-300";
+          iconHl.classList.add('text-slate-400');
+          iconHl.classList.remove('text-yellow-400');
+          textHl.className = "text-sm font-bold tracking-wider text-slate-400";
+          textHl.innerText = "已關閉 OFF";
+          indicatorHl.className = "w-3 h-3 rounded-full transition-colors duration-300 bg-slate-600";
+        }
+      }
+    }
+
+    // ------------------------------------
+    // HTML 2: 方向盤 FPV 控制邏輯
+    // ------------------------------------
+    const videoElement = document.getElementById('webcam-video');
+    const startCamBtn = document.getElementById('startCamBtn');
+
+    startCamBtn.addEventListener('click', async () => {
+        try {
+            const stream = await navigator.mediaDevices.getUserMedia({ 
+                video: { facingMode: "environment", width: { ideal: 1280 }, height: { ideal: 720 } } 
+            });
+            videoElement.srcObject = stream;
+            startCamBtn.style.display = 'none';
+        } catch (err) {
+            alert("無法存取攝影機，請檢查瀏覽器權限設定或確認設備是否有鏡頭。");
+        }
+    });
+
+    let activeDeadzone = 0.05;
+    let activeSensitivity = 1.00;
+
+    const modalOverlay = document.getElementById('modalOverlay');
+    const settingsModal = document.getElementById('settingsModal');
+    const btnOpenSettings = document.getElementById('openSettings');
+    const btnSaveSettings = document.getElementById('saveSettings');
+    
+    const deadzoneInput = document.getElementById('deadzoneInput');
+    const sensitivityInput = document.getElementById('sensitivityInput');
+    const dzDisplay = document.getElementById('dz-value-display');
+    const sensDisplay = document.getElementById('sens-value-display');
+
+    deadzoneInput.addEventListener('input', (e) => { dzDisplay.textContent = e.target.value + '%'; });
+    sensitivityInput.addEventListener('input', (e) => { sensDisplay.textContent = e.target.value + '%'; });
+
+    btnOpenSettings.addEventListener('click', () => {
+        modalOverlay.style.display = 'block';
+        settingsModal.style.display = 'block';
+        deadzoneInput.value = activeDeadzone * 100;
+        sensitivityInput.value = activeSensitivity * 100;
+        dzDisplay.textContent = deadzoneInput.value + '%';
+        sensDisplay.textContent = sensitivityInput.value + '%';
+    });
+
+    btnSaveSettings.addEventListener('click', () => {
+        activeDeadzone = parseInt(deadzoneInput.value) / 100;
+        activeSensitivity = parseInt(sensitivityInput.value) / 100;
+        modalOverlay.style.display = 'none';
+        settingsModal.style.display = 'none';
+    });
+
+    const wheelStatusDiv = document.getElementById('wheel-status');
+    const gearIndicator = document.getElementById('gear-indicator');
+    const hudContainer = document.getElementById('hud-container');
+    const buttonsPanel = document.getElementById('buttons-panel');
+    const buttonsDisplay = document.getElementById('buttons-display');
+    
+    let updateInterval;
+    let activeGamepadIndex = null;
+    let currentCarAngle = 180;
+    let currentCarSpeed = 0;
+    let preciseSpeed = 0; 
+    let currentGear = 1;  // 1 = D檔, -1 = R檔
+
+    const buttonNames = {
+        0: 'A', 1: 'B', 2: 'X', 3: 'Y',
+        4: 'L1/LB', 5: 'R1/RB', 6: 'L2/LT', 7: 'R2/RT',
+        8: 'SHARE', 9: 'OPTIONS', 10: 'L3/SL', 11: 'R3/SR',
+        12: 'MODE', 13: '左撥片(R檔)', 14: '右撥片(D檔)'
+    };
+    const maxButtonsToShow = 15;
+
+    function getMaxDegree() {
+        const radios = document.getElementsByName('wheelDegree');
+        for (let radio of radios) { if (radio.checked) return parseInt(radio.value); }
+        return 900;
+    }
+
+    window.addEventListener("gamepadconnected", (e) => {
+        const gp = e.gamepad;
+        activeGamepadIndex = gp.index;
+        
+        wheelStatusDiv.textContent = `方向盤：已連接`;
+        wheelStatusDiv.className = 'status-text status-connected';
+        hudContainer.style.display = 'flex';
+        buttonsPanel.style.display = 'block';
+        
+        initButtonsUI(gp);
+        cancelAnimationFrame(updateInterval);
+        updateLoop();
+    });
+
+    window.addEventListener("gamepaddisconnected", (e) => {
+        if (e.gamepad.index === activeGamepadIndex) {
+            wheelStatusDiv.textContent = "方向盤：已斷開";
+            wheelStatusDiv.className = 'status-text status-disconnected';
+            hudContainer.style.display = 'none';
+            buttonsPanel.style.display = 'none';
+            activeGamepadIndex = null;
+            cancelAnimationFrame(updateInterval);
+            
+            currentCarAngle = 180;
+            currentCarSpeed = 0;
+            preciseSpeed = 0;
+            currentGear = 1;
+            gearIndicator.textContent = 'D';
+            gearIndicator.className = 'gear-indicator';
+        }
+    });
+
+    function initButtonsUI(gamepad) {
+        buttonsDisplay.innerHTML = '';
+        const btnCount = Math.min(gamepad.buttons.length, maxButtonsToShow);
+        for (let i = 0; i < btnCount; i++) {
+            const btnBox = document.createElement('div');
+            btnBox.className = 'button-box';
+            btnBox.id = `btn-${i}`;
+            btnBox.textContent = buttonNames[i] !== undefined ? buttonNames[i] : `B${i}`;
+            buttonsDisplay.appendChild(btnBox);
+        }
+    }
+
+    let lastSendTime = 0;
+
+    function updateLoop() {
+        if (state.view !== 'drive-wheel') {
+            updateInterval = requestAnimationFrame(updateLoop);
+            return;
+        }
+
+        const gamepads = navigator.getGamepads();
+        const gp = activeGamepadIndex !== null ? gamepads[activeGamepadIndex] : null;
+
+        if (gp) {
+            /* ================= 檔位切換 ================= */
+            if (gp.buttons[13] && gp.buttons[13].pressed) {
+                if (currentGear !== -1) {
+                    currentGear = -1;
+                    gearIndicator.textContent = 'R';
+                    gearIndicator.className = 'gear-indicator reverse';
+                }
+            }
+            if (gp.buttons[14] && gp.buttons[14].pressed) {
+                if (currentGear !== 1) {
+                    currentGear = 1;
+                    gearIndicator.textContent = 'D';
+                    gearIndicator.className = 'gear-indicator';
+                }
+            }
+
+            /* ================= 轉向運算 ================= */
+            const currentMaxDegree = getMaxDegree();
+            let rawAngle = gp.axes[0] !== undefined ? gp.axes[0] : 0;
+            let effectiveAngle = 0;
+            
+            if (rawAngle > activeDeadzone) {
+                effectiveAngle = (rawAngle - activeDeadzone) / (1 - activeDeadzone);
+            } else if (rawAngle < -activeDeadzone) {
+                effectiveAngle = (rawAngle + activeDeadzone) / (1 - activeDeadzone);
+            }
+            effectiveAngle = Math.max(-1, Math.min(1, effectiveAngle * activeSensitivity));
+            currentCarAngle = Math.round(180 + (effectiveAngle * 60));
+
+            /* ================= 車速與物理引擎 ================= */
+            let rawGas = gp.axes[2] !== undefined ? gp.axes[2] : -1;
+            let rawBrake = gp.axes[5] !== undefined ? gp.axes[5] : -1;
+
+            let gasLevel = (rawGas + 1) / 2;
+            let brakeLevel = (rawBrake + 1) / 2;
+            let targetSpeed = gasLevel * 100 * currentGear;
+
+            if (gasLevel > 0.05) {
+                preciseSpeed += (targetSpeed - preciseSpeed) * 0.08;
+            } else {
+                preciseSpeed += (0 - preciseSpeed) * 0.02; 
+            }
+
+            if (brakeLevel > 0.05) {
+                let brakePower = brakeLevel * 8; 
+                if (preciseSpeed > 0) {
+                    preciseSpeed -= brakePower;
+                    if (preciseSpeed < 0) preciseSpeed = 0;
+                } else if (preciseSpeed < 0) {
+                    preciseSpeed += brakePower;
+                    if (preciseSpeed > 0) preciseSpeed = 0;
+                }
+            }
+
+            preciseSpeed = Math.max(-100, Math.min(100, preciseSpeed));
+            currentCarSpeed = Math.round(preciseSpeed);
+
+            /* ================= HUD 畫面更新 ================= */
+            const currentVisualAngle = rawAngle * (currentMaxDegree / 2);
+            document.getElementById('steering-wheel-visual').style.transform = `rotate(${currentVisualAngle}deg)`;
+            
+            let displayAngle = currentVisualAngle > 0 ? `+${currentVisualAngle.toFixed(0)}` : currentVisualAngle.toFixed(0);
+            if (Math.abs(currentVisualAngle) < 1) displayAngle = "0";
+            document.getElementById('steering-angle-text').textContent = `${displayAngle}°`;
+
+            document.getElementById('gas-bar').style.width = `${gasLevel * 100}%`;
+            document.getElementById('brake-bar').style.width = `${brakeLevel * 100}%`;
+
+            document.getElementById('speed-text').textContent = Math.abs(currentCarSpeed);
+
+            const btnCount = Math.min(gp.buttons.length, maxButtonsToShow); 
+            for (let i = 0; i < btnCount; i++) {
+                const btnBox = document.getElementById(`btn-${i}`);
+                if (!btnBox) continue;
+                if (gp.buttons[i].pressed) {
+                    btnBox.classList.add('pressed');
+                } else {
+                    btnBox.classList.remove('pressed');
+                }
+            }
+
+            // 發送指令 (加入 throttle 控制發送頻率)
+            const now = Date.now();
+            if (now - lastSendTime > 100) {
+                const packet = `${currentCarAngle},${currentCarSpeed}`;
+                document.getElementById("output-data-display").textContent = `發送封包: "${packet}"`;
+                sendUARTCommand(packet);
+                lastSendTime = now;
+            }
+        }
+        updateInterval = requestAnimationFrame(updateLoop);
+    }
+  </script>
+</body>
+</html>
